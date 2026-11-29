@@ -337,6 +337,47 @@ test("page wheel glide respects reduced motion and leaves fine deltas native", a
   expect(await dispatchWheel(6, 1)).toBe(true);
 });
 
+test("rapid wheel notches maintain forward motion between frames", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Desktop mouse-wheel motion");
+  await page.goto("/lab?autostart=1");
+  await page.getByRole("button", { name: /^list$/i }).click();
+  const positions = await page.locator(".shelf__list").evaluate((list) => {
+    const request = window.requestAnimationFrame;
+    const cancel = window.cancelAnimationFrame;
+    const now = performance.now;
+    let time = now.call(performance);
+    let id = 0;
+    const pending = new Map<number, FrameRequestCallback>();
+    window.requestAnimationFrame = (callback) => { pending.set(++id, callback); return id; };
+    window.cancelAnimationFrame = (frame) => { pending.delete(frame); };
+    performance.now = () => time;
+    const tick = (timestamp: number) => {
+      const callbacks = [...pending.values()];
+      pending.clear();
+      callbacks.forEach((callback) => callback(timestamp));
+      return window.scrollY;
+    };
+    const notch = () => list.dispatchEvent(new WheelEvent("wheel", { deltaY: 6, deltaMode: 1, bubbles: true, cancelable: true }));
+    try {
+      notch();
+      time += 45;
+      const before = tick(time);
+      time += 8;
+      notch();
+      const retargeted = tick(time - 4);
+      for (let frame = 0; frame < 40; frame++) tick(time += 16);
+      return [before, retargeted, window.scrollY];
+    } finally {
+      window.requestAnimationFrame = request;
+      window.cancelAnimationFrame = cancel;
+      performance.now = now;
+    }
+  });
+  expect(positions[0]).toBeGreaterThan(0);
+  expect(positions[1]).toBeGreaterThanOrEqual(positions[0]);
+  expect(positions[2]).toBe(192);
+});
+
 test("the Systems inspector opens the selected Lab book", async ({ page }) => {
   await page.goto("/systems?autostart=1");
   await expect(page.getByRole("heading", { name: "AI ecosystem" })).toBeVisible();
